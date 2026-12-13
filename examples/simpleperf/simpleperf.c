@@ -549,9 +549,9 @@ int main(int argc, char **argv)
 
     if (g_checker_bypass || g_checker_metadata_bypass) {
 #ifdef RTE_ENABLE_DBCHECKER
-        /* The PMD remains initialized. With an empty enable mask, hardware
-         * marks requests as bypass and DBCheckerOutput restores addr[63:48]
-         * to zero. The metadata-bypass mode below also skips packet DBTE work.
+        /* The PMD remains initialized and continues normal DBTE allocation,
+         * tagging and invalidation. With an empty enable mask, hardware marks
+         * requests as bypass and DBCheckerOutput restores addr[63:48] to zero.
          */
         dbchecker_en_set(DBCHECKER_DISABLE_MASK);
         if (dbchecker_en_get() != DBCHECKER_DISABLE_MASK)
