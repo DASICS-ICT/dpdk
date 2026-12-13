@@ -3052,12 +3052,16 @@ ixgbe_dev_tx_queue_setup(struct rte_eth_dev *dev,
 	txq->tx_ring_dma = tz->iova;
 #ifdef RTE_ENABLE_DBCHECKER
 	{
-		dma_addr_t translated = dbchecker_alloc_mtdt((dma_addr_t)tz->iova,
-			tz->len, DMA_BIDIRECTIONAL, DEV_ID, false);
-    // printf("DBCHECKER: alloc mtdt for dma_addr 0x%lx -> 0x%lx\n",
-		// 		(unsigned long)tz->iova, (unsigned long)translated);
-		if (translated != (dma_addr_t)-1)
-			txq->tx_ring_dma = translated;
+		dma_addr_t translated = dbchecker_alloc_mtdt_pinned((dma_addr_t)tz->iova,
+			tz->len, DMA_BIDIRECTIONAL, DEV_ID);
+		if (translated == (dma_addr_t)-1) {
+			PMD_INIT_LOG(ERR, "No pinned metadata for TX queue %u", queue_idx);
+			ixgbe_tx_queue_release(txq);
+			return -ENOMEM;
+		}
+		txq->tx_ring_dma = translated;
+		printf("DBCHECKER: TX queue %u pinned index=0x%04x\n",
+			queue_idx, (unsigned int)(translated >> 48));
 	}
 #endif
 	txq->ixgbe_tx_ring = (union ixgbe_adv_tx_desc *)tz->addr;
@@ -3457,12 +3461,16 @@ ixgbe_dev_rx_queue_setup(struct rte_eth_dev *dev,
 	rxq->rx_ring_phys_addr = rz->iova;
 #ifdef RTE_ENABLE_DBCHECKER
 	{
-		dma_addr_t translated = dbchecker_alloc_mtdt((dma_addr_t)rz->iova,
-			rz->len, DMA_BIDIRECTIONAL, DEV_ID, false);
-    // printf("DBCHECKER: alloc mtdt for dma_addr 0x%lx -> 0x%lx\n",
-    //     (unsigned long)rz->iova, (unsigned long)translated);
-		if (translated != (dma_addr_t)-1)
-			rxq->rx_ring_phys_addr = translated;
+		dma_addr_t translated = dbchecker_alloc_mtdt_pinned((dma_addr_t)rz->iova,
+			rz->len, DMA_BIDIRECTIONAL, DEV_ID);
+		if (translated == (dma_addr_t)-1) {
+			PMD_INIT_LOG(ERR, "No pinned metadata for RX queue %u", queue_idx);
+			ixgbe_rx_queue_release(rxq);
+			return -ENOMEM;
+		}
+		rxq->rx_ring_phys_addr = translated;
+		printf("DBCHECKER: RX queue %u pinned index=0x%04x\n",
+			queue_idx, (unsigned int)(translated >> 48));
 	}
 #endif
 	rxq->ixgbe_rx_ring = (union ixgbe_adv_rx_desc *)rz->addr;

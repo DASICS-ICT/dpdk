@@ -19,6 +19,9 @@
 #include <signal.h>
 #include <rte_atomic.h>
 #include <rte_ring.h>
+#ifdef RTE_ENABLE_DBCHECKER
+#include <rte_dbchecker.h>
+#endif
 
 //#define TEST_ACT_CPUTIME
 
@@ -64,8 +67,11 @@ static uint32_t g_seconds = DEFAULT_SECONDS;
 static int g_mode_tx = 1; /* default TX */
 static struct rte_ether_addr g_dst_mac;
 static int g_have_dst_mac = 0;
-static uint32_t g_num_mbufs = DEFAULT_NUM_MBUFS; 
+static uint32_t g_num_mbufs = DEFAULT_NUM_MBUFS;
 static uint64_t g_activate_cpu_time = 0;
+static uint64_t g_max_packets = 0;   /* 0=unlimited, use --count N */
+static int g_checker_bypass = 0;     /* test mode: keep software metadata, disable checking */
+static int g_checker_metadata_bypass = 0; /* test mode: bypass DBTE hot path too */
 static enum traffic_profile g_profile = PROFILE_CONST;
 static double g_rate_bps = 0.0; /* byte-based rate limit (B/s), 0 => unlimited */
 static struct size_profile g_size_prof = {0, DEFAULT_PKT_SIZE, DEFAULT_PKT_SIZE, 0.0};
@@ -91,15 +97,19 @@ static struct rte_mempool *g_mp = NULL; /* global mempool for main core */
 
 static void usage(const char *prg)
 {
-    printf("Usage: %s [EAL args] -- [--tx|--rx] [--port N] [--queue Q] [--burst B] [--size S] [--seconds T] [--mbufs N]\n", prg);
+    printf("Usage: %s [EAL args] -- [--tx|--rx] [--port N] [--queue Q] [--burst B] [--size S] [--seconds T] [--count N] [--mbufs N]\n", prg);
     printf("        [--dst-mac xx:xx:xx:xx:xx:xx] [--profile const|poisson|onoff] [--rate-bps N]\n");
     printf("        [--size-bimodal small,big,prob] [--onoff on_ms,off_ms] [--seed N]\n");
+    printf("        [--checker-bypass] [--checker-metadata-bypass]\n");
     printf("  --mbufs N: Set number of mbufs (range: 4096-65536, default: %d)\n", DEFAULT_NUM_MBUFS);
+    printf("  --count N: Stop after N packets (overrides --seconds when set)\n");
     printf("  --profile: Traffic pattern. const (default), poisson (random IAT), onoff (burst/silent)\n");
     printf("  --rate-bps: Target bytes per second (0=unlimited)\n");
     printf("  --size-bimodal: Enable two-size mix, e.g. 64,1500,0.3 (30%% large)\n");
     printf("  --onoff: On/off durations in ms, e.g. 200,100\n");
     printf("  --seed: RNG seed for reproducibility\n");
+    printf("  --checker-bypass: Keep DBTE alloc/free active but set hardware chk_en=0 (experiment only)\n");
+    printf("  --checker-metadata-bypass: Keep the DBChecker build/scalar TX path, but bypass DBTE alloc/free and hardware checking (experiment only)\n");
 }
 
 static volatile sig_atomic_t g_stop;
@@ -212,6 +222,9 @@ static void parse_app_args(int argc, char **argv)
         else if (strcmp(argv[i], "--burst") == 0 && i + 1 < argc) g_burst = (uint32_t)atoi(argv[++i]);
         else if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) g_pkt_size = (uint32_t)atoi(argv[++i]);
         else if (strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) g_seconds = (uint32_t)atoi(argv[++i]);
+        else if (strcmp(argv[i], "--count") == 0 && i + 1 < argc) g_max_packets = (uint64_t)atoll(argv[++i]);
+        else if (strcmp(argv[i], "--checker-bypass") == 0) g_checker_bypass = 1;
+        else if (strcmp(argv[i], "--checker-metadata-bypass") == 0) g_checker_metadata_bypass = 1;
         else if (strcmp(argv[i], "--mbufs") == 0 && i + 1 < argc) {
             int val = atoi(argv[++i]);
             if (val < 4096 || val > 65536) {
@@ -344,6 +357,7 @@ static int tx_worker(void *arg)
     if (g_profile == PROFILE_CONST && g_rate_bps > 0.0)
         tb_init(&tb, g_rate_bps, tsc_hz);
 
+    uint64_t tx_count = 0;
     uint64_t t = rte_rdtsc();
     if (g_start_tsc == 0) g_start_tsc = t;
     deadline = g_start_tsc + (uint64_t)g_seconds * (uint64_t)tsc_hz;
@@ -438,13 +452,23 @@ static int tx_worker(void *arg)
         uint16_t sent = 0;
         while (sent < (uint16_t)valid) {
             uint16_t n = rte_eth_tx_burst(g_port_id, g_queue_id, &bufs[sent], valid - sent);
-            if (n == 0) continue;
+            if (n == 0) {
+                if (g_stop)
+                    break;
+                continue;
+            }
             sent += n;
         }
+        if (sent < (uint16_t)valid)
+            rte_pktmbuf_free_bulk(&bufs[sent], valid - sent);
+        tx_count += sent;
 
         if (rte_rdtsc() >= deadline)
             break;
+        if (g_max_packets > 0 && tx_count >= g_max_packets)
+            break;
     }
+    g_total_packets = tx_count;
     g_end_tsc = rte_rdtsc();
     g_worker_done = 1;
     return 0;
@@ -457,6 +481,7 @@ static int rx_worker(void *arg)
     uint32_t burst = g_burst > 512 ? 512 : g_burst;
     uint64_t tsc_hz = rte_get_tsc_hz();
     uint64_t deadline = 0;
+    uint64_t rx_count = 0;
 
     uint64_t t = rte_rdtsc();
     if (g_start_tsc == 0) g_start_tsc = t;
@@ -468,12 +493,16 @@ static int rx_worker(void *arg)
             goto rx_round_done;
         }
 
+        rx_count += nb;
         /* free received mbufs in bulk */
         rte_pktmbuf_free_bulk(bufs, nb);
 rx_round_done:
         if (rte_rdtsc() >= deadline)
             break;
+        if (g_max_packets > 0 && rx_count >= g_max_packets)
+            break;
     }
+    g_total_packets = rx_count;
 
     g_end_tsc = rte_rdtsc();
     /* publish RX counters to globals (no atomics) */
@@ -517,6 +546,26 @@ int main(int argc, char **argv)
     g_mp = mp;
 
     if (port_init(g_port_id, mp) < 0) rte_exit(EXIT_FAILURE, "Cannot init port %u\n", g_port_id);
+
+    if (g_checker_bypass || g_checker_metadata_bypass) {
+#ifdef RTE_ENABLE_DBCHECKER
+        /* The PMD remains initialized. With an empty enable mask, hardware
+         * marks requests as bypass and DBCheckerOutput restores addr[63:48]
+         * to zero. The metadata-bypass mode below also skips packet DBTE work.
+         */
+        dbchecker_en_set(DBCHECKER_DISABLE_MASK);
+        if (dbchecker_en_get() != DBCHECKER_DISABLE_MASK)
+            rte_exit(EXIT_FAILURE, "Failed to put DBChecker in bypass mode\n");
+        if (g_checker_metadata_bypass) {
+            dbchecker_metadata_bypass_set(true);
+            printf("DBCHECKER experiment: chk_en=0; DBTE hot path bypassed; scalar TX unchanged\n");
+        } else {
+            printf("DBCHECKER experiment: chk_en=0; software DBTE lifecycle remains active\n");
+        }
+#else
+        rte_exit(EXIT_FAILURE, "DBChecker experiment options require RTE_ENABLE_DBCHECKER\n");
+#endif
+    }
 
     /* wait for link up (try up to 30 seconds) to increase chance first tx_burst succeeds) */
     {

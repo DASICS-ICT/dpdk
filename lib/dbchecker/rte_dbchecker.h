@@ -30,8 +30,23 @@ enum dma_data_direction {
 #define DBCHECKER_ERR_CNT_OFFSET     0x1CU
 #define DBCHECKER_AUTO_REL_STATUS_OFFSET 0x30U
 #define DBCHECKER_AUTO_REL_PERF_OFFSET   0x34U
+#define DBCHECKER_STATUS_OFFSET       0x48U
+#define DBCHECKER_SIGNATURE_OFFSET    0x7CU
 
-#define MAX_DBTE_TABLE_SIZE 65535
+/* A 16-bit DBTE index addresses 0..65535; index 0 is allocated but reserved. */
+#define MAX_DBTE_TABLE_SIZE 65536U
+/* BC12 hardware reserves the last 32 indices for non-replaceable cache entries. */
+#define DBCHECKER_PINNED_FIRST 0xFFE0U
+#define DBCHECKER_PINNED_COUNT 32U
+#define DBCHECKER_NORMAL_LAST (DBCHECKER_PINNED_FIRST - 1U)
+
+#define DBCHECKER_STATUS_RING_MASK        0x000000FFU
+#define DBCHECKER_STATUS_OUTSTANDING_MASK 0x0000FF00U
+#define DBCHECKER_STATUS_FREE_ACTIVE      0x00010000U
+#define DBCHECKER_STATUS_BUSY_MASK        0x0001FFFFU
+
+#define DBCHECKER_SIGNATURE_BC11 0x42433131U
+#define DBCHECKER_SIGNATURE_BC12 0x42433132U
 
 enum dbchecker_cmd_op {
   DBCHECKER_OP_FREE,
@@ -108,7 +123,15 @@ void dbchecker_exit(void);
 int dbchecker_command(uint32_t cmd);
 void dbchecker_en_set(uint32_t dev_mask);
 uint32_t dbchecker_en_get(void);
+/* Experiment hook: keep the DBChecker build/path but bypass per-request DBTE work. */
+void dbchecker_metadata_bypass_set(bool bypass);
 dma_addr_t dbchecker_alloc_mtdt(dma_addr_t addr, size_t size, enum dma_data_direction dir, uint16_t dev_id, bool no_cache);
+/* Queue-lifetime metadata: cacheable, BC12 only, returns -1 if all 32 are used.
+ * Release with dbchecker_free_mtdt() after the device has stopped using it.
+ * Like the ordinary allocator, allocation/free must be externally serialized.
+ */
+dma_addr_t dbchecker_alloc_mtdt_pinned(dma_addr_t addr, size_t size,
+    enum dma_data_direction dir, uint16_t dev_id);
 dma_addr_t dbchecker_free_mtdt(dma_addr_t addr);
 void dbchecker_free_all_mtdt(void);
 int dbchecker_err_handler(void);

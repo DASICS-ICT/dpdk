@@ -1,7 +1,11 @@
 DPDK_25 {
   global:
   dbchecker_alloc_mtdt;
+  dbchecker_alloc_mtdt_pinned;
   dbchecker_free_mtdt;
+  dbchecker_en_set;
+  dbchecker_en_get;
+  dbchecker_metadata_bypass_set;
   dbchecker_err_handler;
   dbchecker_module_init_hook;
   dbchecker_module_exit_hook;
