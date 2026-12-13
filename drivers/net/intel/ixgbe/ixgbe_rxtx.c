@@ -196,7 +196,7 @@ tx4(volatile union ixgbe_adv_tx_desc *txdp, struct rte_mbuf **pkts,
 #ifdef RTE_ENABLE_DBCHECKER
 		{
 			dma_addr_t translated = dbchecker_alloc_mtdt(buf_dma_addr,
-				(size_t)(*pkts)->buf_len, DMA_TO_DEVICE, DEV_ID, true);
+				(size_t)(*pkts)->buf_len, DMA_TO_DEVICE, DEV_ID, false);
 			// printf("DBCHECKER: alloc mtdt for buf_dma_addr 0x%lx -> 0x%lx\n",
 			// 	(unsigned long)buf_dma_addr, (unsigned long)translated);
 			if (translated != (dma_addr_t)-1) {
@@ -233,7 +233,7 @@ tx1(volatile union ixgbe_adv_tx_desc *txdp, struct rte_mbuf **pkts,
 #ifdef RTE_ENABLE_DBCHECKER
 	{
 		dma_addr_t translated = dbchecker_alloc_mtdt(buf_dma_addr,
-			(size_t)(*pkts)->buf_len, DMA_TO_DEVICE, DEV_ID, true);
+			(size_t)(*pkts)->buf_len, DMA_TO_DEVICE, DEV_ID, false);
 		// printf("DBCHECKER: alloc mtdt for buf_dma_addr 0x%lx -> 0x%lx\n",
 		// 		(unsigned long)buf_dma_addr, (unsigned long)translated);
 		if (translated != (dma_addr_t)-1) {
@@ -970,7 +970,7 @@ ixgbe_xmit_pkts(void *tx_queue, struct rte_mbuf **tx_pkts,
 #ifdef RTE_ENABLE_DBCHECKER
 			{
 				dma_addr_t translated = dbchecker_alloc_mtdt(buf_dma_addr,
-					(size_t)m_seg->buf_len, DMA_TO_DEVICE, DEV_ID, true);
+					(size_t)m_seg->buf_len, DMA_TO_DEVICE, DEV_ID, false);
 				// printf("DBCHECKER: alloc mtdt for buf_dma_addr 0x%lx -> 0x%lx\n",
 				// (unsigned long)buf_dma_addr, (unsigned long)translated);
 				if (translated != (dma_addr_t)-1)
@@ -1741,7 +1741,7 @@ ixgbe_rx_alloc_bufs(struct ci_rx_queue *rxq, bool reset_mbuf)
 #ifdef RTE_ENABLE_DBCHECKER
 		{
 			dma_addr_t translated = dbchecker_alloc_mtdt((dma_addr_t)dma_addr,
-				(size_t)mb->buf_len, DMA_FROM_DEVICE, DEV_ID, true);
+				(size_t)mb->buf_len, DMA_FROM_DEVICE, DEV_ID, false);
 			// printf("DBCHECKER: alloc mtdt for dma_addr 0x%lx -> 0x%lx\n",
 			// 	(unsigned long)dma_addr, (unsigned long)translated);
 			if (translated != (dma_addr_t)-1) {
@@ -2001,7 +2001,7 @@ ixgbe_recv_pkts(void *rx_queue, struct rte_mbuf **rx_pkts,
 		dma_addr = rte_mbuf_data_iova_default(nmb);
 		{
 			dma_addr_t translated = dbchecker_alloc_mtdt((dma_addr_t)dma_addr,
-				(size_t)nmb->buf_len, DMA_FROM_DEVICE, DEV_ID, true);
+				(size_t)nmb->buf_len, DMA_FROM_DEVICE, DEV_ID, false);
 			// printf("DBCHECKER: alloc mtdt for dma_addr 0x%lx -> 0x%lx\n",
 			// 	(unsigned long)dma_addr, (unsigned long)translated);
 			if (translated != (dma_addr_t)-1) {
@@ -4853,7 +4853,7 @@ ixgbe_alloc_rx_queue_mbufs(struct ci_rx_queue *rxq)
     #ifdef RTE_ENABLE_DBCHECKER
 		{
 			dma_addr_t translated = dbchecker_alloc_mtdt((dma_addr_t)dma_addr,
-				(size_t)mbuf->buf_len, DMA_FROM_DEVICE, DEV_ID, true);
+				(size_t)mbuf->buf_len, DMA_FROM_DEVICE, DEV_ID, false);
 			// printf("DBCHECKER: alloc mtdt for dma_addr 0x%lx -> 0x%lx\n",
 			// 	(unsigned long)dma_addr, (unsigned long)translated);
 			if (translated != (dma_addr_t)-1) {
