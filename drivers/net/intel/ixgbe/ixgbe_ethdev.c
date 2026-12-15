@@ -48,6 +48,9 @@
 #include "base/ixgbe_phy.h"
 #include "base/ixgbe_osdep.h"
 #include "ixgbe_regs.h"
+#ifdef RTE_IXGBE_OFFLOADING
+#include "ixgbe_offloading.h"
+#endif
 
 #ifdef RTE_ENABLE_DBCHECKER
 #include <rte_dbchecker.h>
@@ -527,10 +530,13 @@ static const struct eth_dev_ops ixgbe_eth_dev_ops = {
 	.vlan_tpid_set        = ixgbe_vlan_tpid_set,
 	.vlan_offload_set     = ixgbe_vlan_offload_set,
 	.vlan_strip_queue_set = ixgbe_vlan_strip_queue_set,
+#ifndef RTE_IXGBE_OFFLOADING
+	/* Only the port lifecycle performs the bridge and checker drain. */
 	.rx_queue_start	      = ixgbe_dev_rx_queue_start,
 	.rx_queue_stop        = ixgbe_dev_rx_queue_stop,
 	.tx_queue_start	      = ixgbe_dev_tx_queue_start,
 	.tx_queue_stop        = ixgbe_dev_tx_queue_stop,
+#endif
 	.rx_queue_setup       = ixgbe_dev_rx_queue_setup,
 	.rx_queue_intr_enable = ixgbe_dev_rx_queue_intr_enable,
 	.rx_queue_intr_disable = ixgbe_dev_rx_queue_intr_disable,
@@ -2653,6 +2659,10 @@ ixgbe_dev_start(struct rte_eth_dev *dev)
 
 	PMD_INIT_FUNC_TRACE();
 
+#ifdef RTE_IXGBE_OFFLOADING
+	if (off_owner)
+		return -EBUSY;
+#endif
 	/* Stop the link setup handler before resetting the HW. */
 	ixgbe_dev_wait_setup_link_complete(dev, 0);
 
@@ -2754,6 +2764,11 @@ ixgbe_dev_start(struct rte_eth_dev *dev)
 		goto error;
 	}
 
+#ifdef RTE_IXGBE_OFFLOADING
+	err = off_configure(dev);
+	if (err)
+		goto error;
+#endif
 	err = ixgbe_dev_rxtx_start(dev);
 	if (err < 0) {
 		PMD_INIT_LOG(ERR, "Unable to start rxtx queues");
@@ -2912,6 +2927,10 @@ skip_link_setup:
 
 error:
 	PMD_INIT_LOG(ERR, "failure in ixgbe_dev_start(): %d", err);
+#ifdef RTE_IXGBE_OFFLOADING
+	if (off_owner == dev && off_quiesce(dev, ixgbe_stop_adapter(hw)))
+		return -EINPROGRESS;
+#endif
 	ixgbe_dev_clear_queues(dev);
 	return -EIO;
 }
@@ -2934,8 +2953,13 @@ ixgbe_dev_stop(struct rte_eth_dev *dev)
 	struct ixgbe_tm_conf *tm_conf =
 		IXGBE_DEV_PRIVATE_TO_TM_CONF(dev->data->dev_private);
 
-	if (hw->adapter_stopped)
+	if (hw->adapter_stopped) {
+#ifdef RTE_IXGBE_OFFLOADING
+		if (off_owner == dev)
+			return -EBUSY;
+#endif
 		return 0;
+	}
 
 	PMD_INIT_FUNC_TRACE();
 
@@ -2957,7 +2981,12 @@ ixgbe_dev_stop(struct rte_eth_dev *dev)
 	hw->adapter_stopped = 0;
 
 	/* stop adapter */
+#ifdef RTE_IXGBE_OFFLOADING
+	if (off_quiesce(dev, ixgbe_stop_adapter(hw)))
+		return -EBUSY;
+#else
 	ixgbe_stop_adapter(hw);
+#endif
 
 	for (vf = 0; vfinfo != NULL && vf < pci_dev->max_vfs; vf++)
 		vfinfo[vf].clear_to_send = false;
@@ -3101,6 +3130,10 @@ ixgbe_dev_close(struct rte_eth_dev *dev)
 	ixgbe_pf_reset_hw(hw);
 
 	ret = ixgbe_dev_stop(dev);
+#ifdef RTE_IXGBE_OFFLOADING
+	if (ret || off_owner == dev)
+		return -EBUSY;
+#endif
 
 	ixgbe_dev_free_queues(dev);
 

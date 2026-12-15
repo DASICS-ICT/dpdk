@@ -40,3 +40,7 @@ if not get_option('enable_dbchecker')
 endif
 
 headers = files('rte_pmd_ixgbe.h')
+
+if get_option('enable_offloading')
+    deps += ['platform_vfio_helper']
+endif

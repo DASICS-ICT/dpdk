@@ -66,3 +66,6 @@ option('use_hpet', type: 'boolean', value: false, description:
 # Optional dbchecker library. Disabled by default.
 option('enable_dbchecker', type: 'boolean', value: false, description:
        'Enable building lib/dbchecker (vfio-platform; default: false)')
+
+option('enable_offloading', type: 'boolean', value: false, description:
+       'Build the single-PF 82599 DMA offloading prototype (native IOVA)')

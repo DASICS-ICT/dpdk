@@ -135,7 +135,7 @@ foreach l:libraries
         build = false
         reason = 'cdma disabled; enable with -Denable_cdma=true'
     endif
-    if l == 'platform_vfio_helper' and not enable_cdma and not enable_dbchecker
+    if l == 'platform_vfio_helper' and not enable_cdma and not enable_dbchecker and not get_option('enable_offloading')
         build = false
         reason = 'platform_vfio_helper requires -Denable_cdma=true or -Denable_dbchecker=true'
     endif

@@ -5195,7 +5195,7 @@ ixgbe_set_rx_function(struct rte_eth_dev *dev)
 	uint16_t i, rx_using_sse;
 	struct ixgbe_adapter *adapter = dev->data->dev_private;
 
-#ifdef RTE_ENABLE_DBCHECKER
+#if defined(RTE_ENABLE_DBCHECKER) || defined(RTE_IXGBE_OFFLOADING)
 	adapter->rx_bulk_alloc_allowed = false;
 	adapter->rx_vec_allowed = false;
 #endif
@@ -5759,6 +5759,9 @@ ixgbe_dev_rxtx_start(struct rte_eth_dev *dev)
 		txq = dev->data->tx_queues[i];
 		/* Setup Transmit Threshold Registers */
 		txdctl = IXGBE_READ_REG(hw, IXGBE_TXDCTL(txq->reg_idx));
+#ifdef RTE_IXGBE_OFFLOADING
+		txdctl &= ~(0x7fu << 16);
+#endif
 		txdctl |= txq->pthresh & 0x7F;
 		txdctl |= ((txq->hthresh & 0x7F) << 8);
 		txdctl |= ((txq->wthresh & 0x7F) << 16);

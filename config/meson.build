@@ -531,3 +531,10 @@ endif
 if get_option('enable_dbchecker')
     dpdk_conf.set('RTE_ENABLE_DBCHECKER', 1)
 endif
+
+if get_option('enable_offloading')
+    if get_option('enable_dbchecker') or not is_linux
+        error('offloading requires Linux and native IOVA (disable enable_dbchecker)')
+    endif
+    dpdk_conf.set('RTE_IXGBE_OFFLOADING', 1)
+endif
