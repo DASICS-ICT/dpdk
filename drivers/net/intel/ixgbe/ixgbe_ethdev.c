@@ -3194,7 +3194,8 @@ ixgbe_dev_close(struct rte_eth_dev *dev)
 	}
 #endif
 
-	return ret;
+	/* Unregister returns a callback count, dev_close expects zero. */
+	return ret > 0 ? 0 : ret;
 }
 
 /*
