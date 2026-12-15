@@ -531,7 +531,7 @@ static const struct eth_dev_ops ixgbe_eth_dev_ops = {
 	.vlan_offload_set     = ixgbe_vlan_offload_set,
 	.vlan_strip_queue_set = ixgbe_vlan_strip_queue_set,
 #ifndef RTE_IXGBE_OFFLOADING
-	/* Only the port lifecycle performs the bridge and checker drain. */
+	/* Port shutdown coordinates adapter stop and checker drain. */
 	.rx_queue_start	      = ixgbe_dev_rx_queue_start,
 	.rx_queue_stop        = ixgbe_dev_rx_queue_stop,
 	.tx_queue_start	      = ixgbe_dev_tx_queue_start,

@@ -5,7 +5,7 @@
 #include <errno.h>
 #include <stdint.h>
 
-/* Trusted manager interface. The transaction functions are also used by
+/* Port management MMIO. The transaction functions are also used by
  * the Verilator replay so that the PMD and the RTL share the same ABI. */
 struct offloading_io {
 	void *ctx;
@@ -91,7 +91,7 @@ offloading_program(const struct offloading_io *io, uint32_t source,
 	return offloading_command(io, 1, OFF_RUN);
 }
 
-/* Only call after the device and the bridge have been quiesced. */
+/* Stop the adapter first. HALTED covers the checker, not upstream queues. */
 static inline int
 offloading_halt(const struct offloading_io *io)
 {

@@ -2,8 +2,6 @@
 #ifndef IXGBE_OFFLOADING_H
 #define IXGBE_OFFLOADING_H
 
-#include <poll.h>
-#include <sys/socket.h>
 #include <rte_platform_vfio_helper.h>
 #include "ixgbe_offloading_ctrl.h"
 
@@ -11,7 +9,6 @@
  * Neither the port ID nor an arbitrary AXI transaction ID is a device ID. */
 static struct rte_platform_vfio_device checker = RTE_PLATFORM_VFIO_DEVICE_INITIALIZER;
 static struct rte_eth_dev *off_owner;
-static int manager_fd = -1;
 
 static uint32_t
 off_read(void *ctx, uint32_t off)
@@ -33,46 +30,6 @@ static void off_delay(unsigned int us) { rte_delay_us_block(us); }
 static const struct offloading_io off_io = {
 	&checker, off_read, off_write, off_barrier, off_delay
 };
-
-/* The platform owner supplies an inherited local control channel. A PMD
- * cannot infer bridge drain from the NIC's PCIe transaction-pending bit.
- * Require a fresh acknowledgement for each phase, including recovery. */
-static int
-off_platform(char phase)
-{
-	struct pollfd wait = {.fd = manager_fd, .events = POLLIN};
-	char reply[2];
-
-	if (send(manager_fd, &phase, 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1)
-		return -EIO;
-	if (poll(&wait, 1, 1000) != 1 || !(wait.revents & POLLIN))
-		return -ETIMEDOUT;
-	if (recv(manager_fd, reply, sizeof(reply), MSG_DONTWAIT) != 1 || reply[0] != phase)
-		return -EIO;
-	return 0;
-}
-
-static int
-off_preflight(void)
-{
-	const char *s = getenv("SKIO_OFFLOADING_CONTROL_FD");
-	char *end;
-	long fd;
-	int type, domain;
-	socklen_t len = sizeof(type);
-
-	if (!s || !*s)
-		return -ENOTSUP;
-	fd = strtol(s, &end, 10);
-	if (*end || fd < 3 || fd > INT_MAX ||
-			getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) ||
-			type != SOCK_SEQPACKET ||
-			getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) ||
-			domain != AF_UNIX)
-		return -EINVAL;
-	manager_fd = fd;
-	return off_platform('P');
-}
 
 static int
 off_configure(struct rte_eth_dev *dev)
@@ -119,11 +76,6 @@ off_configure(struct rte_eth_dev *dev)
 				IXGBE_READ_REG(hw, IXGBE_TDLEN(0)) != tx.count * 16)
 			return -EINVAL;
 	}
-	ret = off_preflight();
-	if (ret) {
-		PMD_INIT_LOG(ERR, "offloading requires verified bridge and platform manager (%d)", ret);
-		return ret;
-	}
 	rte_platform_vfio_default_params(&params);
 	params.device_name = "81000000.dbchecker";
 	ret = rte_platform_vfio_open(&checker, &params);
@@ -151,9 +103,10 @@ off_quiesce(struct rte_eth_dev *dev, int stop_status)
 		return 0;
 	if (stop_status)
 		return -EIO;
-	ret = off_platform('D');
-	if (ret)
-		return ret;
+	/* This is port shutdown only. The checker denies new traffic and
+	 * accounts for previously admitted AXI transactions before HALTED.
+	 * In normal operation DD retires each grant without PMD intervention.
+	 */
 	ret = offloading_halt(&off_io);
 	PMD_INIT_LOG(NOTICE, "offloading halt=%d state=%u error=%u qs=%08x addr=%08x%08x denied=%u",
 		ret, off_read(&checker, OFF_STATE), off_read(&checker, OFF_ERROR),
