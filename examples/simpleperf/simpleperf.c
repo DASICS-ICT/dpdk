@@ -65,6 +65,18 @@ static uint32_t g_burst = DEFAULT_BURST_SIZE;
 static uint32_t g_pkt_size = DEFAULT_PKT_SIZE;
 static uint32_t g_seconds = DEFAULT_SECONDS;
 static int g_mode_tx = 1; /* default TX */
+#ifdef RTE_IXGBE_OFFLOADING
+static uint16_t ring_depth = 512;
+static int duplex;
+
+/* A failed drain must not run teardown or exit and unmap live DMA memory. */
+static void retain_mapping(void)
+{
+    fprintf(stderr, "offloading: drain unconfirmed, retaining mappings until platform recovery\n");
+    for (;;)
+        pause();
+}
+#endif
 static struct rte_ether_addr g_dst_mac;
 static int g_have_dst_mac = 0;
 static uint32_t g_num_mbufs = DEFAULT_NUM_MBUFS;
@@ -217,6 +229,16 @@ static void parse_app_args(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--tx") == 0) g_mode_tx = 1;
         else if (strcmp(argv[i], "--rx") == 0) g_mode_tx = 0;
+#ifdef RTE_IXGBE_OFFLOADING
+        else if (strcmp(argv[i], "--duplex") == 0) duplex = g_mode_tx = 1;
+        else if (strcmp(argv[i], "--ring-depth") == 0 && i + 1 < argc) {
+            char *end;
+            unsigned long n = strtoul(argv[++i], &end, 10);
+            if (*end || (n != 64 && n != 128 && n != 256 && n != 512))
+                rte_exit(EXIT_FAILURE, "Ring depth must be 64, 128, 256 or 512\n");
+            ring_depth = n;
+        }
+#endif
         else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) g_port_id = (uint16_t)atoi(argv[++i]);
         else if (strcmp(argv[i], "--queue") == 0 && i + 1 < argc) g_queue_id = (uint16_t)atoi(argv[++i]);
         else if (strcmp(argv[i], "--burst") == 0 && i + 1 < argc) g_burst = (uint32_t)atoi(argv[++i]);
@@ -319,19 +341,32 @@ static int port_init(uint16_t port, struct rte_mempool *mp)
     uint16_t rx_rings = 1, tx_rings = 1;
     int ret;
 
+#ifdef RTE_IXGBE_OFFLOADING
+    struct rte_eth_rxconf rx_conf = {.rx_free_thresh = 8};
+    struct rte_eth_txconf tx_conf = {.tx_rs_thresh = 1, .tx_free_thresh = 32};
+    port_conf.rxmode.mtu = RTE_ETHER_MTU;
+    rx_rings = !g_mode_tx || duplex;
+    tx_rings = g_mode_tx;
+    const struct rte_eth_rxconf *rc = &rx_conf;
+    const struct rte_eth_txconf *tc = &tx_conf;
+    uint16_t nb_rxd = ring_depth, nb_txd = ring_depth;
+#else
+    const struct rte_eth_rxconf *rc = NULL;
+    const struct rte_eth_txconf *tc = NULL;
+    uint16_t nb_rxd = 512, nb_txd = 512;
+#endif
     ret = rte_eth_dev_configure(port, rx_rings, tx_rings, &port_conf);
     if (ret < 0) return ret;
 
-    uint16_t nb_rxd = 512, nb_txd = 512;
     ret = rte_eth_dev_adjust_nb_rx_tx_desc(port, &nb_rxd, &nb_txd);
     if (ret < 0) return ret;
 
     for (uint16_t q = 0; q < rx_rings; q++) {
-        ret = rte_eth_rx_queue_setup(port, q, nb_rxd, rte_eth_dev_socket_id(port), NULL, mp);
+        ret = rte_eth_rx_queue_setup(port, q, nb_rxd, rte_eth_dev_socket_id(port), rc, mp);
         if (ret < 0) return ret;
     }
     for (uint16_t q = 0; q < tx_rings; q++) {
-        ret = rte_eth_tx_queue_setup(port, q, nb_txd, rte_eth_dev_socket_id(port), NULL);
+        ret = rte_eth_tx_queue_setup(port, q, nb_txd, rte_eth_dev_socket_id(port), tc);
         if (ret < 0) return ret;
     }
 
@@ -381,6 +416,13 @@ static int tx_worker(void *arg)
     while (!g_stop) {
         uint64_t now = rte_rdtsc();
         uint32_t send_cnt = burst;
+#ifdef RTE_IXGBE_OFFLOADING
+        if (duplex) {
+            uint16_t received = rte_eth_rx_burst(g_port_id, 0, bufs, burst);
+            if (received)
+                rte_pktmbuf_free_bulk(bufs, received);
+        }
+#endif
 
         /* on-off gating */
         if (g_profile == PROFILE_ONOFF && (g_onoff.on_cycles || g_onoff.off_cycles)) {
@@ -420,6 +462,10 @@ static int tx_worker(void *arg)
         }
 
         do {
+#ifdef RTE_IXGBE_OFFLOADING
+            if (rte_rdtsc() >= deadline)
+                goto tx_done;
+#endif
             rv = rte_pktmbuf_alloc_bulk(g_mp, bufs, send_cnt);
         } while (rv != 0 && !g_stop);
         if (rv != 0) break;
@@ -453,6 +499,10 @@ static int tx_worker(void *arg)
         while (sent < (uint16_t)valid) {
             uint16_t n = rte_eth_tx_burst(g_port_id, g_queue_id, &bufs[sent], valid - sent);
             if (n == 0) {
+#ifdef RTE_IXGBE_OFFLOADING
+                if (rte_rdtsc() >= deadline)
+                    break;
+#endif
                 if (g_stop)
                     break;
                 continue;
@@ -468,6 +518,9 @@ static int tx_worker(void *arg)
         if (g_max_packets > 0 && tx_count >= g_max_packets)
             break;
     }
+#ifdef RTE_IXGBE_OFFLOADING
+tx_done:
+#endif
     g_total_packets = tx_count;
     g_end_tsc = rte_rdtsc();
     g_worker_done = 1;
@@ -545,7 +598,24 @@ int main(int argc, char **argv)
     /* store global mempool; rings removed since tx_worker now allocs/frees mbufs */
     g_mp = mp;
 
-    if (port_init(g_port_id, mp) < 0) rte_exit(EXIT_FAILURE, "Cannot init port %u\n", g_port_id);
+#ifdef RTE_IXGBE_OFFLOADING
+    if (g_queue_id != 0 || g_checker_bypass || g_checker_metadata_bypass ||
+            g_pkt_size > 1514 || g_size_prof.bimodal_enabled || (duplex && !g_mode_tx))
+        rte_exit(EXIT_FAILURE, "Unsupported offloading traffic configuration\n");
+    if (duplex) {
+        g_mp = rte_pktmbuf_pool_create("TX_POOL", g_num_mbufs, MBUF_CACHE_SIZE,
+            0, RTE_MBUF_DEFAULT_BUF_SIZE, rte_socket_id());
+        if (!g_mp)
+            rte_exit(EXIT_FAILURE, "Cannot allocate distinct TX pool\n");
+    }
+#endif
+    ret = port_init(g_port_id, mp);
+#ifdef RTE_IXGBE_OFFLOADING
+    if (ret == -EINPROGRESS)
+        retain_mapping();
+#endif
+    if (ret < 0)
+        rte_exit(EXIT_FAILURE, "Cannot init port %u (%d)\n", g_port_id, ret);
 
     if (g_checker_bypass || g_checker_metadata_bypass) {
 #ifdef RTE_ENABLE_DBCHECKER
@@ -617,8 +687,13 @@ int main(int argc, char **argv)
     s.end_tsc = g_end_tsc ? g_end_tsc : rte_rdtsc();
     printf("\n==== %s ETH stats port=%u ====\n", g_mode_tx ? "TX" : "RX", g_port_id);
     print_stats(g_port_id, &s);
+#ifdef RTE_IXGBE_OFFLOADING
+    if (rte_eth_dev_stop(g_port_id) || rte_eth_dev_close(g_port_id))
+        retain_mapping();
+#else
     rte_eth_dev_stop(g_port_id);
     rte_eth_dev_close(g_port_id);
+#endif
     rte_eal_cleanup();
     return 0;
 }
