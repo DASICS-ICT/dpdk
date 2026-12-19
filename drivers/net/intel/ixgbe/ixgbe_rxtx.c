@@ -2787,6 +2787,15 @@ ixgbe_tx_burst_mode_get(struct rte_eth_dev *dev,
 void __rte_cold
 ixgbe_set_tx_function(struct rte_eth_dev *dev, struct ci_tx_queue *txq)
 {
+#ifdef RTE_IXGBE_OFFLOADING
+	/* Preserve the native scalar simple path and its periodic RS markers.
+	 * Never select a vector or context descriptor format for this profile. */
+	if (!txq->offloads && txq->tx_rs_thresh >= IXGBE_TX_MAX_BURST) {
+		dev->tx_pkt_burst = ixgbe_xmit_pkts_simple;
+		dev->tx_pkt_prepare = NULL;
+		return;
+	}
+#endif
 #ifdef RTE_ENABLE_DBCHECKER
 	/* dbchecker forces scalar Tx (no vector Tx) */
 	if (txq->offloads == 0) {

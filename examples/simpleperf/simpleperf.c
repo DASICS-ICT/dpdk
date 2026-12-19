@@ -343,7 +343,7 @@ static int port_init(uint16_t port, struct rte_mempool *mp)
 
 #ifdef RTE_IXGBE_OFFLOADING
     struct rte_eth_rxconf rx_conf = {.rx_free_thresh = 8};
-    struct rte_eth_txconf tx_conf = {.tx_rs_thresh = 1, .tx_free_thresh = 32};
+    struct rte_eth_txconf tx_conf = {.tx_rs_thresh = 32, .tx_free_thresh = 32};
     port_conf.rxmode.mtu = RTE_ETHER_MTU;
     rx_rings = !g_mode_tx || duplex;
     tx_rings = g_mode_tx;

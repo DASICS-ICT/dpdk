@@ -68,13 +68,18 @@ off_configure(struct rte_eth_dev *dev)
 		tx.count = t->nb_tx_desc;
 		tx.capacity = 0;
 		if (t->reg_idx || t->tx_deferred_start || t->offloads ||
-				dev->tx_pkt_burst != ixgbe_xmit_pkts ||
-				t->tx_rs_thresh != 1 || t->tx_free_thresh != 32 || t->wthresh ||
+				dev->tx_pkt_burst != ixgbe_xmit_pkts_simple ||
+				t->tx_rs_thresh < IXGBE_TX_MAX_BURST ||
+				t->tx_free_thresh != 32 || t->wthresh ||
+				(IXGBE_READ_REG(hw, IXGBE_DCA_TXCTRL_82599(t->reg_idx)) &
+				 IXGBE_DCA_TXCTRL_DESC_WRO_EN) ||
 				(IXGBE_READ_REG(hw, IXGBE_TDWBAL(0)) & IXGBE_TDWBAL_HEAD_WB_ENABLE) ||
 				IXGBE_READ_REG(hw, IXGBE_TDBAL(0)) != (uint32_t)tx.base ||
 				IXGBE_READ_REG(hw, IXGBE_TDBAH(0)) != tx.base >> 32 ||
 				IXGBE_READ_REG(hw, IXGBE_TDLEN(0)) != tx.count * 16)
 			return -EINVAL;
+		PMD_INIT_LOG(NOTICE, "offloading TX Scalar simple RS=%u free=%u WB_RO=0",
+			     t->tx_rs_thresh, t->tx_free_thresh);
 	}
 	rte_platform_vfio_default_params(&params);
 	params.device_name = "81000000.dbchecker";
